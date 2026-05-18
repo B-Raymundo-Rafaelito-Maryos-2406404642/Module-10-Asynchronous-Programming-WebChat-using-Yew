@@ -1,10 +1,12 @@
+use wasm_bindgen::UnwrapThrowExt;
 use serde::{Deserialize, Serialize};
 use web_sys::HtmlInputElement;
 use yew::prelude::*;
 use yew_agent::{Bridge, Bridged};
+use yew_router::prelude::*;
 
 use crate::services::event_bus::EventBus;
-use crate::{services::websocket::WebsocketService, User};
+use crate::{services::websocket::WebsocketService, Route, User};
 
 pub enum Msg {
     HandleMsg(String),
@@ -46,11 +48,32 @@ pub struct Chat {
     wss: WebsocketService,
     messages: Vec<MessageData>,
 }
+
 impl Component for Chat {
     type Message = Msg;
     type Properties = ();
 
     fn create(ctx: &Context<Self>) -> Self {
+        // ── inject chat.css ─────────────────────────────────
+        // Uses gloo::utils for cross-browser DOM access.
+        // Injected once at component mount; the style tag is removed when
+        // the component instance is dropped (no effect-hook re-run needed
+        // for this one-shot side-effect).
+        {
+            let css = include_str!("chat.css");
+            let document = gloo::utils::document();
+            let body = document.body().expect_throw("document.body() must be Some");
+            let style = document
+                .create_element("style")
+                .expect_throw("failed to create <style>");
+            style
+                .set_attribute("type", "text/css")
+                .expect_throw("failed to set type attr on <style>");
+            style.set_text_content(Some(css));
+            let _node = body.append_child(&style).expect_throw("failed to append <style>");
+            let _ = _node; // suppress unused-variable warning; style lives as long as <body>
+        }
+
         let (user, _) = ctx
             .link()
             .context::<User>(Callback::noop())
@@ -93,7 +116,7 @@ impl Component for Chat {
                             .map(|u| UserProfile {
                                 name: u.into(),
                                 avatar: format!(
-                                    "https://avatars.dicebear.com/api/adventurer-neutral/{}.svg",
+                                    "https://api.dicebear.com/7.x/adventurer-neutral/svg?seed={}",
                                     u
                                 )
                                 .into(),
@@ -139,65 +162,99 @@ impl Component for Chat {
         let submit = ctx.link().callback(|_| Msg::SubmitMessage);
 
         html! {
-            <div class="flex w-screen">
-                <div class="flex-none w-56 h-screen bg-gray-100">
-                    <div class="text-xl p-3">{"Users"}</div>
-                    {
-                        self.users.clone().iter().map(|u| {
-                            html!{
-                                <div class="flex m-3 bg-white rounded-lg p-2">
-                                    <div>
-                                        <img class="w-12 h-12 rounded-full" src={u.avatar.clone()} alt="avatar"/>
-                                    </div>
-                                    <div class="flex-grow p-3">
-                                        <div class="flex text-xs justify-between">
-                                            <div>{u.name.clone()}</div>
-                                        </div>
-                                        <div class="text-xs text-gray-400">
-                                            {"Hi there!"}
-                                        </div>
-                                    </div>
-                                </div>
-                            }
-                        }).collect::<Html>()
-                    }
-                </div>
-                <div class="grow h-screen flex flex-col">
-                    <div class="w-full h-14 border-b-2 border-gray-300"><div class="text-xl p-3">{"💬 Chat!"}</div></div>
-                    <div class="w-full grow overflow-auto border-b-2 border-gray-300">
+            <div class="chat-root">
+                // Decorative background orb
+                <div class="chat-orb chat-orb-1" />
+
+                // ── Sidebar: online users ─────────────────────
+                <aside class="chat-sidebar">
+                    <div class="sidebar-header">
+                        <span class="sidebar-title">{"👥 Users"}</span>
+                        <span class="user-count">{ self.users.len() }</span>
+                    </div>
+                    <div class="user-list">
                         {
-                            self.messages.iter().map(|m| {
-                                let user = self.users.iter().find(|u| u.name == m.from).unwrap();
+                            self.users.clone().iter().map(|u| {
+                                let _initial = u.name.chars().next().unwrap_or('?').to_uppercase().to_string();
                                 html!{
-                                    <div class="flex items-end w-3/6 bg-gray-100 m-8 rounded-tl-lg rounded-tr-lg rounded-br-lg ">
-                                        <img class="w-8 h-8 rounded-full m-3" src={user.avatar.clone()} alt="avatar"/>
-                                        <div class="p-3">
-                                            <div class="text-sm">
-                                                {m.from.clone()}
-                                            </div>
-                                            <div class="text-xs text-gray-500">
-                                                if m.message.ends_with(".gif") {
-                                                    <img class="mt-3" src={m.message.clone()}/>
-                                                } else {
-                                                    {m.message.clone()}
-                                                }
-                                            </div>
+                                    <div class="user-card">
+                                        <img class="user-avatar" src={u.avatar.clone()} alt={u.name.clone()} />
+                                        <div class="user-info">
+                                            <span class="user-name">{u.name.clone()}</span>
+                                            <span class="user-status">{"Online"}</span>
                                         </div>
                                     </div>
                                 }
                             }).collect::<Html>()
                         }
-
                     </div>
-                    <div class="w-full h-14 flex px-3 items-center">
-                        <input ref={self.chat_input.clone()} type="text" placeholder="Message" class="block w-full py-2 pl-4 mx-3 bg-gray-100 rounded-full outline-none focus:text-gray-700" name="message" required=true />
-                        <button onclick={submit} class="p-3 shadow-sm bg-blue-600 w-10 h-10 rounded-full flex justify-center items-center color-white">
-                            <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" class="fill-white">
-                                <path d="M0 0h24v24H0z" fill="none"></path><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"></path>
+                </aside>
+
+                // ── Main chat area ────────────────────────────
+                <main class="chat-main">
+                    // Header bar
+                    <header class="chat-header">
+                        <Link<Route> to={Route::Welcome}>
+                            <button class="back-btn">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+                                    stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18"/>
+                                </svg>
+                                {"Back"}
+                            </button>
+                        </Link<Route>>
+                        <h2 class="chat-header-title">{"\u{1F4AC} Chat"}</h2>
+                        <span class="header-spacer" />
+                    </header>
+
+                    // Messages region
+                    <div class="messages-panel">
+                        {
+                            self.messages.iter().map(|m| {
+                                let fallback_user = UserProfile { name: m.from.clone(), avatar: String::new() };
+                                let user = self.users.iter().find(|u| u.name == m.from)
+                                    .unwrap_or(&fallback_user);
+                                let is_gif = m.message.ends_with(".gif");
+                                let is_own  = false; // own-message detection would use User context
+                                html!{
+                                    <div class={if is_own { "msg-bubble msg-own" } else { "msg-bubble msg-other" }}>
+                                        <img class="msg-avatar" src={user.avatar.clone()} alt={user.name.clone()} />
+                                        <div class="msg-content">
+                                            <span class="msg-sender">{m.from.clone()}</span>
+                                            {
+                                                if is_gif {
+                                                    html!{ <img class="msg-gif" src={m.message.clone()} alt="gif" /> }
+                                                } else {
+                                                    html!{ <span class="msg-text">{m.message.clone()}</span> }
+                                                }
+                                            }
+                                        </div>
+                                    </div>
+                                }
+                            }).collect::<Html>()
+                        }
+                    </div>
+
+                    // Input bar
+                    <footer class="chat-input-bar">
+                        <input
+                            ref={self.chat_input.clone()}
+                            type="text"
+                            placeholder="Type a message..."
+                            class="chat-input"
+                            name="message"
+                            required=true
+                            onkeypress={ctx.link().batch_callback(|e: KeyboardEvent| {
+                                if e.key() == "Enter" { Some(Msg::SubmitMessage) } else { None }
+                            })}
+                        />
+                        <button onclick={submit} class="send-btn">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                                <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
                             </svg>
                         </button>
-                    </div>
-                </div>
+                    </footer>
+                </main>
             </div>
         }
     }

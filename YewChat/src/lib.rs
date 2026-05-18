@@ -13,6 +13,8 @@ use yew_router::prelude::*;
 
 use components::chat::Chat;
 use components::login::Login;
+use components::not_found::NotFound;
+use components::welcome::Welcome;
 
 // When the `wee_alloc` feature is enabled, this uses `wee_alloc` as the global
 // allocator.
@@ -25,6 +27,8 @@ static ALLOC: wee_alloc::WeeAlloc = wee_alloc::WeeAlloc::INIT;
 #[derive(Debug, Clone, Copy, PartialEq, Routable)]
 pub enum Route {
     #[at("/")]
+    Welcome,
+    #[at("/login")]
     Login,
     #[at("/chat")]
     Chat,
@@ -61,9 +65,10 @@ fn main() -> Html {
 
 fn switch(selected_route: &Route) -> Html {
     match selected_route {
+        Route::Welcome => html! {<Welcome />},
         Route::Login => html! {<Login />},
         Route::Chat => html! {<Chat/>},
-        Route::NotFound => html! {<h1>{"404 baby"}</h1>},
+        Route::NotFound => html! {<NotFound />},
     }
 }
 
