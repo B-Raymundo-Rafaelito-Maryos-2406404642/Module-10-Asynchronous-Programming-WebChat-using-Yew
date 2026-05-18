@@ -1,0 +1,14 @@
+# Node dependencies and build output
+*/node_modules/
+*/dist/
+
+# Rust and WebAssembly build output
+*/target/
+*/pkg/
+*/wasm-pack.log
+*/*.log
+
+# Editor and OS files
+.idea/
+.vscode/
+.DS_Store
